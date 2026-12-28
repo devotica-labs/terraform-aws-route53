@@ -100,8 +100,183 @@ make readme    # regenerate the terraform-docs block below
 ```
 
 <!-- BEGIN_TF_DOCS -->
-<!-- terraform-docs regenerates this block via `make readme` / CI. Inputs and
-     outputs are documented in variables.tf and outputs.tf. -->
+
+
+## Usage
+
+### Basic
+
+```hcl
+# ---------------------------------------------------------------------------
+# Provider block — CI-friendly skip flags + non-AWS-shaped placeholder creds.
+# ---------------------------------------------------------------------------
+provider "aws" {
+  region                      = "ap-south-1"
+  access_key                  = "not-a-real-aws-key"
+  secret_key                  = "not-a-real-aws-secret"
+  skip_credentials_validation = true
+  skip_metadata_api_check     = true
+  skip_requesting_account_id  = true
+}
+
+# Uses local path during development.
+# Change to Registry source after first release:
+#   source  = "devotica-labs/route53/aws"
+#   version = "~> 0.1"
+
+# A public hosted zone with a single apex A-alias pointing at an ALB.
+module "route53" {
+  source = "../.."
+
+  namespace = "dvtca"
+  stage     = "sandbox"
+  name      = "dns"
+
+  zone_name = "sandbox.example.com"
+
+  # An apex A-record aliased to an ALB. `alias` records omit ttl; the zone_id is
+  # the ALB's canonical hosted zone ID (per region), not this hosted zone.
+  records = {
+    apex = {
+      name = "sandbox.example.com"
+      type = "A"
+      alias = {
+        name                   = "my-alb-1234567890.ap-south-1.elb.amazonaws.com"
+        zone_id                = "ZP97RAFLXTNZK"
+        evaluate_target_health = true
+      }
+    }
+  }
+
+  # Fintech default: force_destroy is off, so the zone can't be torn down while
+  # it still resolves names.
+
+  tags = {
+    Environment = "sandbox"
+    Project     = "terraform-aws-route53"
+    Owner       = "platform@devotica.com"
+    CostCenter  = "PLATFORM-OSS"
+    ManagedBy   = "Terraform"
+    Repo        = "https://github.com/devotica-labs/terraform-aws-route53"
+  }
+}
+```
+
+### Complete
+
+```hcl
+# ---------------------------------------------------------------------------
+# Provider block — CI-friendly skip flags + non-AWS-shaped placeholder creds.
+# ---------------------------------------------------------------------------
+provider "aws" {
+  region                      = "ap-south-1"
+  access_key                  = "not-a-real-aws-key"
+  secret_key                  = "not-a-real-aws-secret"
+  skip_credentials_validation = true
+  skip_metadata_api_check     = true
+  skip_requesting_account_id  = true
+}
+
+# A PRIVATE hosted zone resolvable inside the given VPCs, holding a mix of plain
+# record types: an A record for a database endpoint, a CNAME for an internal
+# service, and a TXT record for domain verification.
+module "route53" {
+  source = "../.."
+
+  namespace = "dvtca"
+  stage     = "prod"
+  name      = "internal"
+
+  zone_name = "internal.payments.example.com"
+  comment   = "Private zone for internal payments services"
+
+  # Non-empty vpc_ids makes the zone private and associates it with these VPCs.
+  vpc_ids = [
+    "vpc-0aa11bb22cc33dd44",
+    "vpc-0ee55ff66gg77hh88",
+  ]
+
+  # Fintech default: keep force_destroy off in production.
+  force_destroy = false
+
+  records = {
+    db = {
+      name    = "db.internal.payments.example.com"
+      type    = "A"
+      ttl     = 300
+      records = ["10.0.12.34"]
+    }
+    cache = {
+      name    = "cache.internal.payments.example.com"
+      type    = "CNAME"
+      ttl     = 300
+      records = ["my-redis.abc123.ng.0001.aps1.cache.amazonaws.com"]
+    }
+    verification = {
+      name    = "internal.payments.example.com"
+      type    = "TXT"
+      ttl     = 3600
+      records = ["v=spf1 -all", "payments-domain-verification=abc123def456"]
+    }
+  }
+
+  tags = {
+    Environment = "prod"
+    Project     = "terraform-aws-route53"
+    Owner       = "platform@devotica.com"
+    CostCenter  = "PLATFORM-OSS"
+    ManagedBy   = "Terraform"
+    Repo        = "https://github.com/devotica-labs/terraform-aws-route53"
+  }
+}
+```
+
+## Requirements
+
+| Name | Version |
+|------|---------|
+| <a name="requirement_terraform"></a> [terraform](#requirement\_terraform) | >= 1.7.0, < 2.0.0 |
+| <a name="requirement_aws"></a> [aws](#requirement\_aws) | ~> 6.44 |
+## Providers
+
+| Name | Version |
+|------|---------|
+| <a name="provider_aws"></a> [aws](#provider\_aws) | ~> 6.44 |
+## Resources
+
+| Name | Type |
+|------|------|
+| [aws_route53_record.this](https://registry.terraform.io/providers/hashicorp/aws/latest/docs/resources/route53_record) | resource |
+| [aws_route53_zone.this](https://registry.terraform.io/providers/hashicorp/aws/latest/docs/resources/route53_zone) | resource |
+## Inputs
+
+| Name | Description | Type | Default | Required |
+|------|-------------|------|---------|:--------:|
+| <a name="input_zone_name"></a> [zone\_name](#input\_zone\_name) | The domain name for the hosted zone (e.g. "example.com" or "internal.example.com"). | `string` | n/a | yes |
+| <a name="input_attributes"></a> [attributes](#input\_attributes) | Additional attributes appended to the id (e.g. ["workers"]). | `list(string)` | `[]` | no |
+| <a name="input_comment"></a> [comment](#input\_comment) | Comment attached to the hosted zone. | `string` | `"Managed by Terraform"` | no |
+| <a name="input_delimiter"></a> [delimiter](#input\_delimiter) | Delimiter joining the id segments. | `string` | `"-"` | no |
+| <a name="input_enabled"></a> [enabled](#input\_enabled) | Set to false to make this module a no-op (create nothing). | `bool` | `true` | no |
+| <a name="input_environment"></a> [environment](#input\_environment) | Environment segment (e.g. a short region code). | `string` | `null` | no |
+| <a name="input_force_destroy"></a> [force\_destroy](#input\_force\_destroy) | Destroy the zone even if it still contains records not managed by Terraform. Fintech default is false — deleting a zone that still resolves names should be a deliberate act. | `bool` | `false` | no |
+| <a name="input_id_length_limit"></a> [id\_length\_limit](#input\_id\_length\_limit) | Truncate the composed id to at most this many characters. 0 means no limit. | `number` | `0` | no |
+| <a name="input_label_order"></a> [label\_order](#input\_label\_order) | Order of the label segments used to build the id. Allowed keys: namespace, environment, stage, name, attributes. | `list(string)` | <pre>[<br/>  "namespace",<br/>  "environment",<br/>  "stage",<br/>  "name",<br/>  "attributes"<br/>]</pre> | no |
+| <a name="input_label_value_case"></a> [label\_value\_case](#input\_label\_value\_case) | Case applied to the composed id: lower, upper, or none. | `string` | `"lower"` | no |
+| <a name="input_name"></a> [name](#input\_name) | Solution / base name (e.g. "app"). | `string` | `null` | no |
+| <a name="input_namespace"></a> [namespace](#input\_namespace) | Namespace / org prefix (e.g. "dvtca"). | `string` | `null` | no |
+| <a name="input_records"></a> [records](#input\_records) | Map of DNS records to create in the zone, keyed by an arbitrary stable id.<br/>Each entry is either a plain record (set `ttl` + `records`) or an alias<br/>record (set `alias = { name, zone_id, evaluate_target_health }`) — never<br/>both. `ttl` is omitted for alias records. Example:<br/><br/>  {<br/>    www  = { name = "www.example.com", type = "A", ttl = 300, records = ["192.0.2.1"] }<br/>    apex = { name = "example.com", type = "A", alias = { name = "my-alb-123.ap-south-1.elb.amazonaws.com", zone\_id = "ZM7...", evaluate\_target\_health = true } }<br/>  } | <pre>map(object({<br/>    name    = string<br/>    type    = string<br/>    ttl     = optional(number)<br/>    records = optional(list(string))<br/>    alias = optional(object({<br/>      name                   = string<br/>      zone_id                = string<br/>      evaluate_target_health = optional(bool, false)<br/>    }))<br/>  }))</pre> | `{}` | no |
+| <a name="input_regex_replace_chars"></a> [regex\_replace\_chars](#input\_regex\_replace\_chars) | Regex (in /.../ form) of characters stripped from each id segment. | `string` | `"/[^-a-zA-Z0-9]/"` | no |
+| <a name="input_stage"></a> [stage](#input\_stage) | Stage / account segment (e.g. "prod"). | `string` | `null` | no |
+| <a name="input_tags"></a> [tags](#input\_tags) | Additional tags merged onto every taggable resource. | `map(string)` | `{}` | no |
+| <a name="input_vpc_ids"></a> [vpc\_ids](#input\_vpc\_ids) | VPC IDs to associate with the zone. A non-empty list makes the zone PRIVATE (resolvable only inside the associated VPCs); an empty list (default) creates a PUBLIC zone. | `list(string)` | `[]` | no |
+## Outputs
+
+| Name | Description |
+|------|-------------|
+| <a name="output_name_servers"></a> [name\_servers](#output\_name\_servers) | The authoritative name servers for the zone. For a public zone these are the NS records you delegate to at the registrar; empty when the module is disabled. |
+| <a name="output_record_fqdns"></a> [record\_fqdns](#output\_record\_fqdns) | Map of record key → fully-qualified domain name created. |
+| <a name="output_zone_arn"></a> [zone\_arn](#output\_zone\_arn) | The ARN of the hosted zone (null when the module is disabled). |
+| <a name="output_zone_id"></a> [zone\_id](#output\_zone\_id) | The hosted zone ID (null when the module is disabled). |
 <!-- END_TF_DOCS -->
 
 ## License
